@@ -1,0 +1,19 @@
+{
+  "name": "investment1-backend",
+  "version": "1.0.0",
+  "description": "INVESTMENT1 — Portfolio Tracker REST API (Express + SQLite via node:sqlite)",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.14.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.0"
+  }
+}
