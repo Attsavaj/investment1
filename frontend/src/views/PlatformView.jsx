@@ -10,7 +10,7 @@ import { MARKET_PRICES, BUCKET_META } from '../lib/market-data.js';
 import { txnTHB, platformBucket, sparklineSeries } from '../lib/portfolio.js';
 
 export function PlatformView({ bucket, onPickHolding, onAdd, onNavigate }) {
-  const { transactions, summary } = useStore();
+  const { transactions, summary, prices } = useStore();
   const meta = BUCKET_META[bucket];
 
   if (!meta) {
@@ -79,7 +79,7 @@ export function PlatformView({ bucket, onPickHolding, onAdd, onNavigate }) {
           </thead>
           <tbody>
             {holdings.map((h) => {
-              const spark = sparklineSeries(h.asset_type, h.ticker, 30);
+              const spark = sparklineSeries(h.asset_type, h.ticker, 30, prices);
               const mkt = MARKET_PRICES[h.ticker] || {};
               const unit =
                 h.asset_type === 'CRYPTO' ? 'เหรียญ' :

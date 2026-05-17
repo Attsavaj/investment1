@@ -2,6 +2,7 @@
 // VIEW · 04 — Asset Detail (drill-down: price chart + stats + history).
 // ============================================================
 
+import { useState } from 'react';
 import { useStore } from '../store/StoreContext.jsx';
 import { LineChart } from '../components/charts.jsx';
 import { fmtTHB, fmtPct, fmtSigned } from '../lib/format.js';
@@ -9,7 +10,10 @@ import { MARKET_PRICES, BUCKET_META } from '../lib/market-data.js';
 import { txnTHB, platformBucket, sparklineSeries } from '../lib/portfolio.js';
 
 export function AssetDetailView({ holding, onNavigate, onAdd, onEdit }) {
-  const { summary } = useStore();
+  const { summary, prices, setManualPrice, toast } = useStore();
+  const [editingPrice, setEditingPrice] = useState(false);
+  const [priceInput, setPriceInput] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
   const h =
     summary.holdings.find((x) => x.key === holding.key) ||
     summary.holdings.find(
@@ -20,10 +24,33 @@ export function AssetDetailView({ holding, onNavigate, onAdd, onEdit }) {
     return <div className="page"><div className="empty">ไม่พบสินทรัพย์</div></div>;
   }
 
-  const mkt = MARKET_PRICES[h.ticker] || {};
-  const bucket = platformBucket(h);
-  const meta = BUCKET_META[bucket];
-  const spark = sparklineSeries(h.asset_type, h.ticker, 90);
+  const mkt       = MARKET_PRICES[h.ticker] || {};
+  const livePrice = prices[h.ticker];                // cached live price (may be undefined)
+  const bucket    = platformBucket(h);
+  const meta      = BUCKET_META[bucket];
+  const spark     = sparklineSeries(h.asset_type, h.ticker, 90, prices);
+
+  const priceSource = livePrice?.source ?? 'static'; // 'yahoo' | 'manual' | 'static'
+  const change24h   = livePrice?.change24h ?? mkt.change24h;
+
+  const handleSaveManualPrice = async () => {
+    const val = parseFloat(priceInput);
+    if (!priceInput || isNaN(val) || val <= 0) {
+      toast({ msg: 'กรุณาใส่ราคา (ตัวเลข > 0)', kind: 'err' });
+      return;
+    }
+    setSavingPrice(true);
+    try {
+      await setManualPrice(h.ticker, h.asset_type, val);
+      toast({ msg: `บันทึกราคา ${h.ticker} = ${fmtTHB(val, 2)} THB แล้ว`, kind: 'ok' });
+      setEditingPrice(false);
+      setPriceInput('');
+    } catch (e) {
+      toast({ msg: e.message, kind: 'err' });
+    } finally {
+      setSavingPrice(false);
+    }
+  };
   const series = spark.map((v, i) => ({
     date: (() => {
       const d = new Date();
@@ -57,11 +84,57 @@ export function AssetDetailView({ holding, onNavigate, onAdd, onEdit }) {
 
       <div className="hero-kpi" style={{ marginBottom: 14 }}>
         <div>
-          <div className="kpi-label">ราคาตลาดล่าสุด</div>
+          <div className="kpi-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            ราคาตลาดล่าสุด
+            <span className="tag" style={{
+              fontSize: 9, padding: '1px 5px', letterSpacing: '0.04em',
+              background: priceSource === 'yahoo'  ? 'rgba(99,179,237,.15)'  :
+                          priceSource === 'manual' ? 'rgba(251,191,36,.15)'  : 'rgba(160,160,160,.12)',
+              color:      priceSource === 'yahoo'  ? '#63b3ed' :
+                          priceSource === 'manual' ? '#fbbf24' : 'var(--text-3)',
+            }}>
+              {priceSource === 'yahoo' ? 'YAHOO' : priceSource === 'manual' ? 'MANUAL' : 'STATIC'}
+            </span>
+          </div>
           <div className="kpi-value">{fmtTHB(h.currentPriceTHB, 2)} <span className="ccy">THB</span></div>
-          {mkt.change24h != null && (
-            <div className={`kpi-delta ${mkt.change24h >= 0 ? 'pos' : 'neg'}`}>
-              {mkt.change24h >= 0 ? '+' : ''}{mkt.change24h.toFixed(2)}% <span className="muted-2">24H</span>
+          {change24h != null && (
+            <div className={`kpi-delta ${change24h >= 0 ? 'pos' : 'neg'}`}>
+              {change24h >= 0 ? '+' : ''}{change24h.toFixed(2)}% <span className="muted-2">24H</span>
+            </div>
+          )}
+          {livePrice?.updated_at && (
+            <div className="t-xs muted-2 mono" style={{ marginTop: 4, fontSize: 10 }}>
+              {new Date(livePrice.updated_at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}
+            </div>
+          )}
+          {/* Manual price edit */}
+          {!editingPrice ? (
+            <button
+              className="btn ghost sm"
+              style={{ marginTop: 6, fontSize: 10, padding: '2px 8px' }}
+              onClick={() => { setEditingPrice(true); setPriceInput(String(h.currentPriceTHB.toFixed(2))); }}
+            >
+              ✎ ใส่ราคาเอง
+            </button>
+          ) : (
+            <div style={{ display: 'flex', gap: 4, marginTop: 6, alignItems: 'center' }}>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={priceInput}
+                onChange={(e) => setPriceInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleSaveManualPrice(); if (e.key === 'Escape') { setEditingPrice(false); setPriceInput(''); } }}
+                style={{ width: 100, padding: '3px 6px', fontSize: 12, background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 2 }}
+                autoFocus
+              />
+              <span className="muted t-xs">THB</span>
+              <button className="btn primary sm" style={{ padding: '3px 10px', fontSize: 11 }} onClick={handleSaveManualPrice} disabled={savingPrice}>
+                {savingPrice ? '…' : 'บันทึก'}
+              </button>
+              <button className="btn ghost sm" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => { setEditingPrice(false); setPriceInput(''); }}>
+                ยกเลิก
+              </button>
             </div>
           )}
         </div>

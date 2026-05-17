@@ -48,6 +48,19 @@ async function initSchema() {
       value TEXT NOT NULL
     )
   `);
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS price_cache (
+      ticker      TEXT NOT NULL,
+      asset_type  TEXT NOT NULL,
+      price_thb   REAL NOT NULL,
+      price_usd   REAL,
+      fx_rate     REAL,
+      source      TEXT NOT NULL DEFAULT 'manual',
+      change24h   REAL,
+      updated_at  TEXT NOT NULL,
+      PRIMARY KEY (ticker, asset_type)
+    )
+  `);
 }
 
 function uid() {
@@ -181,6 +194,59 @@ export async function regenerateApiToken() {
   const t = generateToken();
   await setSetting('api_token', t);
   return t;
+}
+
+// ---------- price cache ----------
+export async function getPricesAll() {
+  const r = await client.execute('SELECT * FROM price_cache');
+  const map = {};
+  for (const row of r.rows) {
+    map[String(row.ticker)] = {
+      asset_type: row.asset_type,
+      price_thb:  Number(row.price_thb),
+      price_usd:  row.price_usd  != null ? Number(row.price_usd)  : null,
+      fx_rate:    row.fx_rate    != null ? Number(row.fx_rate)    : null,
+      source:     row.source,
+      change24h:  row.change24h  != null ? Number(row.change24h)  : null,
+      updated_at: row.updated_at,
+    };
+  }
+  return map;
+}
+
+export async function upsertPrices(rows) {
+  if (!rows.length) return;
+  const stmts = rows.map((r) => ({
+    sql: `INSERT INTO price_cache
+            (ticker, asset_type, price_thb, price_usd, fx_rate, source, change24h, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(ticker, asset_type) DO UPDATE SET
+            price_thb  = excluded.price_thb,
+            price_usd  = excluded.price_usd,
+            fx_rate    = excluded.fx_rate,
+            source     = excluded.source,
+            change24h  = excluded.change24h,
+            updated_at = excluded.updated_at`,
+    args: [r.ticker, r.asset_type, r.price_thb,
+           r.price_usd ?? null, r.fx_rate ?? null,
+           r.source, r.change24h ?? null, r.updated_at],
+  }));
+  await client.batch(stmts, 'write');
+}
+
+export async function upsertManualPrice({ ticker, asset_type, price_thb, fx_rate }) {
+  const now = new Date().toISOString();
+  await client.execute({
+    sql: `INSERT INTO price_cache
+            (ticker, asset_type, price_thb, price_usd, fx_rate, source, change24h, updated_at)
+          VALUES (?, ?, ?, NULL, ?, 'manual', NULL, ?)
+          ON CONFLICT(ticker, asset_type) DO UPDATE SET
+            price_thb  = excluded.price_thb,
+            fx_rate    = excluded.fx_rate,
+            source     = 'manual',
+            updated_at = excluded.updated_at`,
+    args: [ticker, asset_type, price_thb, fx_rate ?? null, now],
+  });
 }
 
 // ---------- first-run init (called by server.js before listen) ----------

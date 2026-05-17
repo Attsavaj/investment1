@@ -10,9 +10,11 @@ import {
   updateTransaction, deleteTransaction,
   reseedTransactions, clearTransactions,
   getApiToken, regenerateApiToken, initDb,
+  getPricesAll, upsertPrices, upsertManualPrice,
 } from './db.js';
 import { validateTransaction } from './validate.js';
 import { portfolioSummary } from './portfolio.js';
+import { fetchLivePrices } from './price-service.js';
 
 const PORT = process.env.PORT || 3000;
 const app = express();
@@ -109,6 +111,61 @@ app.post('/api/admin/reseed', requireToken, async (req, res, next) => {
 });
 app.post('/api/admin/clear', requireToken, async (req, res, next) => {
   try { res.json({ ok: true, removed: await clearTransactions() }); } catch (e) { next(e); }
+});
+
+// ---------- market prices ----------
+
+// GET /api/market/prices — return cached prices (empty {} if never refreshed)
+app.get('/api/market/prices', requireToken, async (req, res, next) => {
+  try {
+    const prices = await getPricesAll();
+    res.json({ ok: true, prices });
+  } catch (e) { next(e); }
+});
+
+// POST /api/market/refresh — fetch live prices from Yahoo Finance for all holdings
+app.post('/api/market/refresh', requireToken, async (req, res, next) => {
+  try {
+    // Build unique (ticker, asset_type) list from actual transactions
+    const txns = await listTransactions();
+    const seen = new Set();
+    const entries = [];
+    for (const t of txns) {
+      const k = `${t.ticker}|${t.asset_type}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        entries.push({ ticker: t.ticker, asset_type: t.asset_type });
+      }
+    }
+
+    if (entries.length === 0) {
+      return res.json({ ok: true, updated: 0, fxRate: 36.20, prices: {} });
+    }
+
+    const { rows, fxRate } = await fetchLivePrices(entries);
+    if (rows.length > 0) await upsertPrices(rows);
+
+    const prices = await getPricesAll();
+    res.json({ ok: true, updated: rows.length, fxRate, prices });
+  } catch (e) { next(e); }
+});
+
+// PUT /api/market/price — manual price override
+app.put('/api/market/price', requireToken, async (req, res, next) => {
+  try {
+    const { ticker, asset_type, price_thb, fx_rate } = req.body;
+    if (!ticker || !asset_type || price_thb == null || isNaN(Number(price_thb)) || Number(price_thb) <= 0) {
+      return res.status(400).json({ error: 'ต้องระบุ ticker, asset_type และ price_thb (ตัวเลข > 0)' });
+    }
+    await upsertManualPrice({
+      ticker:    String(ticker).toUpperCase(),
+      asset_type,
+      price_thb: Number(price_thb),
+      fx_rate:   fx_rate != null ? Number(fx_rate) : null,
+    });
+    const prices = await getPricesAll();
+    res.json({ ok: true, prices });
+  } catch (e) { next(e); }
 });
 
 // ---------- fallbacks ----------

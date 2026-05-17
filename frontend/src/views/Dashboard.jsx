@@ -11,12 +11,29 @@ import { MARKET_PRICES, BUCKET_META } from '../lib/market-data.js';
 import { portfolioTimeSeries, sparklineSeries, platformBucket, txnTHB, downloadCSV } from '../lib/portfolio.js';
 
 export function Dashboard({ onNavigate, onAdd, onPickHolding }) {
-  const { transactions, summary } = useStore();
+  const { transactions, summary, prices, refreshPrices, pricesLoading, toast } = useStore();
   const [timeframe, setTimeframe] = useState(90);
-  const series = useMemo(() => portfolioTimeSeries(transactions, timeframe), [transactions, timeframe]);
+  const series = useMemo(() => portfolioTimeSeries(transactions, timeframe, prices), [transactions, timeframe, prices]);
+
+  // Freshness: find the most-recent updated_at across all cached prices
+  const pricesUpdatedAt = useMemo(() => {
+    const dates = Object.values(prices).map((p) => p.updated_at).filter(Boolean);
+    if (!dates.length) return null;
+    return dates.reduce((a, b) => (a > b ? a : b));
+  }, [prices]);
+
+  const handleRefreshPrices = async () => {
+    try {
+      const d = await refreshPrices();
+      toast({ msg: `อัปเดตราคาแล้ว ${d.updated} รายการ · FX ${d.fxRate?.toFixed(2)} THB/USD`, kind: 'ok' });
+    } catch (e) {
+      toast({ msg: e.message, kind: 'err' });
+    }
+  };
 
   const recentTxns = transactions.slice(0, 10);
   const segments = summary.buckets.map((b) => ({ label: b.label, value: b.value, color: b.color }));
+  const hasLivePrices = Object.keys(prices).length > 0;
 
   return (
     <div className="page">
@@ -24,13 +41,25 @@ export function Dashboard({ onNavigate, onAdd, onPickHolding }) {
         <div>
           <div className="page-title">SCREEN · 01 DASHBOARD</div>
           <div className="page-heading">ภาพรวมพอร์ตการลงทุน</div>
-          <div className="page-sub muted t-sm">
-            <span className="mono">{summary.activeHoldings.length}</span> สินทรัพย์ ·{' '}
-            <span className="mono">{summary.txnCount}</span> ธุรกรรม ·{' '}
-            อัปเดต {fmtDateThai(new Date().toISOString().slice(0, 10))}
+          <div className="page-sub muted t-sm" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span><span className="mono">{summary.activeHoldings.length}</span> สินทรัพย์ · <span className="mono">{summary.txnCount}</span> ธุรกรรม</span>
+            {hasLivePrices ? (
+              <span className="tag" style={{ background: 'var(--pos-bg, rgba(74,222,128,.12))', color: 'var(--pos)', fontSize: 10, padding: '1px 6px' }}>
+                LIVE · {pricesUpdatedAt ? new Date(pricesUpdatedAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : ''}
+              </span>
+            ) : (
+              <span className="tag" style={{ fontSize: 10, padding: '1px 6px', opacity: 0.6 }}>STATIC PRICES</span>
+            )}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn" onClick={handleRefreshPrices} disabled={pricesLoading} title="ดึงราคาล่าสุดจาก Yahoo Finance">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" style={{ transform: pricesLoading ? 'rotate(360deg)' : 'none', transition: pricesLoading ? 'transform 1s linear infinite' : 'none' }}>
+              <path d="M13.5 2.5A7 7 0 1 0 14.5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+              <path d="M14.5 2.5v4h-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            {pricesLoading ? 'กำลังอัปเดต…' : 'ราคาล่าสุด'}
+          </button>
           <button className="btn" onClick={() => downloadCSV(transactions)}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
               <path d="M8 1v10m0 0L4 7m4 4l4-4M2 13v2h12v-2" stroke="currentColor" strokeWidth="1.4" />
@@ -207,7 +236,7 @@ export function Dashboard({ onNavigate, onAdd, onPickHolding }) {
               </thead>
               <tbody>
                 {summary.activeHoldings.slice(0, 8).map((h) => {
-                  const spark = sparklineSeries(h.asset_type, h.ticker, 30);
+                  const spark = sparklineSeries(h.asset_type, h.ticker, 30, prices);
                   const meta = BUCKET_META[platformBucket(h)];
                   return (
                     <tr key={h.key} className="row" onClick={() => onPickHolding(h)}>

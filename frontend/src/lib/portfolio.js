@@ -15,7 +15,11 @@ export function txnTHB(t) {
 }
 
 // Current market value of one unit in THB.
-export function unitPriceTHB(asset_type, ticker) {
+// `prices` is the live price map from the API (optional — falls back to static MARKET_PRICES).
+export function unitPriceTHB(asset_type, ticker, prices = null) {
+  if (prices && prices[ticker] && prices[ticker].price_thb > 0) {
+    return prices[ticker].price_thb;
+  }
   const mkt = MARKET_PRICES[ticker];
   if (!mkt) return 0;
   if (asset_type === 'US_STOCK' && mkt.price_usd) return mkt.price_usd * CURRENT_FX;
@@ -36,7 +40,7 @@ export function platformBucket(t) {
   return t.platform;
 }
 
-export function computeHoldings(txns) {
+export function computeHoldings(txns, prices = null) {
   const byKey = new Map();
   txns.forEach((t) => {
     const k = holdingKey(t);
@@ -80,7 +84,7 @@ export function computeHoldings(txns) {
     h.realizedPL = h.totalSoldProceedsTHB - wac * h.totalSoldQty;
     h.wac = wac;
     h.currentQty = currentQty;
-    h.currentPriceTHB = unitPriceTHB(h.asset_type, h.ticker);
+    h.currentPriceTHB = unitPriceTHB(h.asset_type, h.ticker, prices);
     h.currentValueTHB = currentQty * h.currentPriceTHB;
     h.costBasisTHB = currentQty * wac;
     h.unrealizedPL = h.currentValueTHB - h.costBasisTHB;
@@ -91,8 +95,8 @@ export function computeHoldings(txns) {
   return holdings;
 }
 
-export function portfolioSummary(txns) {
-  const holdings = computeHoldings(txns);
+export function portfolioSummary(txns, prices = null) {
+  const holdings = computeHoldings(txns, prices);
   const active = holdings.filter((h) => h.currentQty > 1e-7);
   const totalValue = active.reduce((s, h) => s + h.currentValueTHB, 0);
   const totalCost = active.reduce((s, h) => s + h.costBasisTHB, 0);
@@ -133,7 +137,7 @@ export function portfolioSummary(txns) {
 
 // Replays transactions day-by-day to build a portfolio value time series.
 // Uses current market prices with light sine-wave noise for a realistic shape.
-export function portfolioTimeSeries(txns, days = 180) {
+export function portfolioTimeSeries(txns, days = 180, prices = null) {
   const sorted = [...txns].sort((a, b) => a.date.localeCompare(b.date));
   const today = new Date();
   const start = new Date();
@@ -169,7 +173,7 @@ export function portfolioTimeSeries(txns, days = 180) {
     qty.forEach((q, k) => {
       if (q <= 0) return;
       const [, asset_type, ticker] = k.split('|');
-      const px = unitPriceTHB(asset_type, ticker) * noise;
+      const px = unitPriceTHB(asset_type, ticker, prices) * noise;
       totalValue += q * px;
       const w = wacCost.get(k);
       const wac = w.boughtQty > 0 ? w.boughtCost / w.boughtQty : 0;
@@ -181,8 +185,8 @@ export function portfolioTimeSeries(txns, days = 180) {
 }
 
 // Simulated per-holding sparkline series.
-export function sparklineSeries(asset_type, ticker, days = 30) {
-  const base = unitPriceTHB(asset_type, ticker);
+export function sparklineSeries(asset_type, ticker, days = 30, prices = null) {
+  const base = unitPriceTHB(asset_type, ticker, prices);
   if (!base) return [];
   const out = [];
   let v = base * 0.94;

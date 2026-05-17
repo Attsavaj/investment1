@@ -24,6 +24,8 @@ export function StoreProvider({ children }) {
   const [error, setError] = useState(null);
   const [theme, setThemeState] = useState(() => localStorage.getItem(THEME_KEY) || 'dark');
   const [toasts, setToasts] = useState([]);
+  const [prices, setPrices] = useState({});       // { [ticker]: { price_thb, source, change24h, updated_at, ... } }
+  const [pricesLoading, setPricesLoading] = useState(false);
 
   const tokenRef = useRef('');
   useEffect(() => { tokenRef.current = token; }, [token]);
@@ -59,7 +61,12 @@ export function StoreProvider({ children }) {
         const tok = await api.getToken();
         setToken(tok);
         tokenRef.current = tok;
-        setTransactions(await api.listTransactions(tok));
+        const [txns, priceMap] = await Promise.all([
+          api.listTransactions(tok),
+          api.getPrices(tok).catch(() => ({})),
+        ]);
+        setTransactions(txns);
+        setPrices(priceMap || {});
       } catch (e) {
         setError(e.message);
       } finally {
@@ -103,8 +110,25 @@ export function StoreProvider({ children }) {
     return t;
   }, []);
 
+  // ---------- market prices ----------
+  const refreshPrices = useCallback(async () => {
+    setPricesLoading(true);
+    try {
+      const d = await api.refreshPrices(tokenRef.current);
+      if (d.prices) setPrices(d.prices);
+      return d;
+    } finally {
+      setPricesLoading(false);
+    }
+  }, []);
+
+  const setManualPrice = useCallback(async (ticker, asset_type, price_thb) => {
+    const updated = await api.setManualPrice(ticker, asset_type, price_thb, tokenRef.current);
+    if (updated) setPrices(updated);
+  }, []);
+
   // ---------- derived ----------
-  const summary = useMemo(() => portfolioSummary(transactions), [transactions]);
+  const summary = useMemo(() => portfolioSummary(transactions, prices), [transactions, prices]);
 
   const value = {
     transactions,
@@ -123,6 +147,10 @@ export function StoreProvider({ children }) {
     deleteTxn,
     reseed,
     clearAll,
+    prices,
+    pricesLoading,
+    refreshPrices,
+    setManualPrice,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

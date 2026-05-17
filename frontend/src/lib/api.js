@@ -73,4 +73,18 @@ export const api = {
   async clearAll(token) {
     return request('POST', '/api/admin/clear', {}, token);
   },
+
+  // Market prices
+  async getPrices(token) {
+    const d = await request('GET', '/api/market/prices', null, token);
+    return d.prices; // { [ticker]: { price_thb, price_usd, fx_rate, source, change24h, updated_at, asset_type } }
+  },
+  async refreshPrices(token) {
+    const d = await request('POST', '/api/market/refresh', {}, token);
+    return d; // { ok, updated, fxRate, prices }
+  },
+  async setManualPrice(ticker, asset_type, price_thb, token) {
+    const d = await request('PUT', '/api/market/price', { ticker, asset_type, price_thb }, token);
+    return d.prices;
+  },
 };
